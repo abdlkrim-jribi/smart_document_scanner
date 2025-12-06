@@ -1,0 +1,744 @@
+================================================================================
+   RAPPORT DE STRUCTURE DU PROJET - SMART DOCUMENT SCANNER
+================================================================================
+Généré le: 2025-12-06 01:26:59
+Racine du projet: C:\Users\user\Documents\smart-document-scanner
+================================================================================
+
+📁 ARBORESCENCE DU PROJET
+================================================================================
+
+smart-document-scanner/
+├── backend-java/
+│   ├── image-processing-service/
+│   │   ├── src/
+│   │   │   └── main/
+│   │   │       └── java/
+│   │   │           └── com/
+│   │   │               └── scanner/
+│   │   │                   └── image/
+│   │   │                       └── ImageProcessingServer.java
+│   │   └── pom.xml
+│   ├── ocr-service/
+│   │   ├── src/
+│   │   │   └── main/
+│   │   │       └── java/
+│   │   │           └── com/
+│   │   │               └── scanner/
+│   │   │                   └── ocr/
+│   │   │                       ├── OCRServer.java
+│   │   │                       ├── OCRService.java
+│   │   │                       └── OCRServiceImpl.java
+│   │   └── pom.xml
+│   └── pom.xml
+└── project_structure.txt
+
+================================================================================
+
+📄 CONTENU DES FICHIERS
+================================================================================
+
+
+--------------------------------------------------------------------------------
+📁 Fichier 1/8: backend-java\image-processing-service\pom.xml
+--------------------------------------------------------------------------------
+
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.scanner</groupId>
+        <artifactId>backend-java</artifactId>
+        <version>1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>image-processing-service</artifactId>
+    <packaging>jar</packaging>
+
+    <properties>
+        <maven.compiler.source>11</maven.compiler.source>
+        <maven.compiler.target>11</maven.compiler.target>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.openpnp</groupId>
+            <artifactId>opencv</artifactId>
+            <version>4.5.1-2</version>
+        </dependency>
+        <dependency>
+            <groupId>com.google.code.gson</groupId>
+            <artifactId>gson</artifactId>
+            <version>2.8.9</version>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.8.1</version>
+                <configuration>
+                    <source>11</source>
+                    <target>11</target>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>
+
+
+
+--------------------------------------------------------------------------------
+📁 Fichier 2/8: backend-java\image-processing-service\src\main\java\com\scanner\image\ImageProcessingServer.java
+--------------------------------------------------------------------------------
+
+package com.scanner.image;
+
+import org.opencv.core.*;
+import org.opencv.imgcodecs.Imgcodecs;
+import org.opencv.imgproc.Imgproc;
+
+import java.io.*;
+import java.net.*;
+import java.rmi.Naming;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class ImageProcessingServer {
+    
+    static {
+        // Charger la librairie native OpenCV
+        nu.pattern.OpenCV.loadShared();
+        System.loadLibrary(Core.NATIVE_LIBRARY_NAME);
+    }
+
+    private static final int UDP_PORT = 8888;
+    private static final int TCP_PORT = 9999;
+    private static final String OCR_SERVICE_URL = "//localhost:1099/OCRService";
+    private static final String OUTPUT_DIR = "/tmp/scanner/";
+
+    public static void main(String[] args) {
+        System.out.println("🚀 Démarrage du Image Processing Service...");
+        
+        // Créer le répertoire de sortie s'il n'existe pas
+        new File(OUTPUT_DIR).mkdirs();
+        
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        
+        // Démarrer le serveur UDP
+        executor.submit(() -> startUDPServer());
+        
+        // Démarrer le serveur TCP
+        executor.submit(() -> startTCPServer());
+        
+        System.out.println("✅ Image Processing Service démarré avec succès !");
+        System.out.println("📡 UDP Server: " + UDP_PORT);
+        System.out.println("🌐 TCP Server: " + TCP_PORT);
+    }
+
+    private static void startUDPServer() {
+        try (DatagramSocket socket = new DatagramSocket(UDP_PORT)) {
+            System.out.println("📡 Serveur UDP démarré sur le port " + UDP_PORT);
+            
+            byte[] buffer = new byte[65536]; // Taille max pour les images
+            
+            while (true) {
+                DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
+                socket.receive(packet);
+                
+                System.out.println("📸 Image reçue via UDP (preview)");
+                
+                // Traiter l'image dans un thread séparé
+                new Thread(() -> {
+                    try {
+                        Mat image = bytesToMat(packet.getData(), packet.getLength());
+                        Mat processedImage = detectEdgesPreview(image);
+                        
+                        // Envoyer l'image traitée en retour
+                        byte[] processedBytes = matToBytes(processedImage);
+                        DatagramPacket responsePacket = new DatagramPacket(
+                            processedBytes, 
+                            processedBytes.length,
+                            packet.getAddress(), 
+                            packet.getPort()
+                        );
+                        socket.send(responsePacket);
+                        
+                        System.out.println("✅ Preview avec contours renvoyé");
+                    } catch (Exception e) {
+                        System.err.println("❌ Erreur traitement UDP: " + e.getMessage());
+                    }
+                }).start();
+            }
+        } catch (Exception e) {
+            System.err.println("❌ Erreur serveur UDP: " + e.getMessage());
+        }
+    }
+
+    private static void startTCPServer() {
+        try (ServerSocket serverSocket = new ServerSocket(TCP_PORT)) {
+            System.out.println("🌐 Serveur TCP démarré sur le port " + TCP_PORT);
+            
+            while (true) {
+                Socket clientSocket = serverSocket.accept();
+                System.out.println("🔗 Client TCP connecté");
+                
+                // Traiter chaque client dans un thread séparé
+                new Thread(() -> {
+                    try {
+                        processTCPClient(clientSocket);
+                    } catch (Exception e) {
+                        System.err.println("❌ Erreur traitement client TCP: " + e.getMessage());
+                    }
+                }).start();
+            }
+        } catch (Exception e) {
+            System.err.println("❌ Erreur serveur TCP: " + e.getMessage());
+        }
+    }
+
+    private static void processTCPClient(Socket clientSocket) throws Exception {
+        try (InputStream inputStream = clientSocket.getInputStream();
+             OutputStream outputStream = clientSocket.getOutputStream()) {
+            
+            // Lire l'image complète
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            byte[] data = new byte[4096];
+            int nRead;
+            while ((nRead = inputStream.read(data, 0, data.length)) != -1) {
+                buffer.write(data, 0, nRead);
+                if (inputStream.available() == 0) break; // Simple fin de transmission
+            }
+            
+            System.out.println("📄 Image complète reçue via TCP");
+            
+            // Convertir en Mat OpenCV
+            Mat image = bytesToMat(buffer.toByteArray(), buffer.size());
+            
+            // Traitement complet
+            Mat processedImage = processFullImage(image);
+            
+            // Sauvegarder l'image traitée
+            String outputPath = OUTPUT_DIR + "processed_" + System.currentTimeMillis() + ".jpg";
+            Imgcodecs.imwrite(outputPath, processedImage);
+            System.out.println("💾 Image traitée sauvegardée: " + outputPath);
+            
+            // Appeler le service OCR via RMI
+            String ocrResult = callOCRService(outputPath);
+            
+            // Préparer la réponse JSON
+            String jsonResponse = String.format(
+                "{\"status\":\"success\",\"imagePath\":\"%s\",\"ocrResult\":\"%s\"}",
+                outputPath.replace("\\", "\\\\"),
+                ocrResult.replace("\"", "\\\"")
+            );
+            
+            // Envoyer la réponse
+            outputStream.write(jsonResponse.getBytes());
+            outputStream.flush();
+            
+            System.out.println("✅ Traitement TCP complété et réponse envoyée");
+        } finally {
+            clientSocket.close();
+        }
+    }
+
+    private static Mat detectEdgesPreview(Mat image) {
+        Mat gray = new Mat();
+        Mat edges = new Mat();
+        Mat result = image.clone();
+        
+        // Convertir en niveaux de gris
+        Imgproc.cvtColor(image, gray, Imgproc.COLOR_BGR2GRAY);
+        
+        // Appliquer un flou pour réduire le bruit
+        Imgproc.GaussianBlur(gray, gray, new Size(5, 5), 0);
+        
+        // Détecter les contours avec Canny
+        Imgproc.Canny(gray, edges, 50, 150);
+        
+        // Trouver les contours
+        List<MatOfPoint> contours = new ArrayList<>();
+        Mat hierarchy = new Mat();
+        Imgproc.findContours(edges, contours, hierarchy, Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE);
+        
+        // Dessiner le plus grand contour en vert
+        if (!contours.isEmpty()) {
+            MatOfPoint largestContour = findLargestContour(contours);
+            if (largestContour != null) {
+                List<MatOfPoint> contourList = Arrays.asList(largestContour);
+                Imgproc.drawContours(result, contourList, -1, new Scalar(0, 255, 0), 3);
+            }
+        }
+        
+        return result;
+    }
+
+    private static Mat processFullImage(Mat image) {
+        Mat gray = new Mat();
+        Mat edges = new Mat();
+        
+        // Convertir en niveaux de gris
+        Imgproc.cvtColor(image, gray, Imgproc.COLOR_BGR2GRAY);
+        
+        // Appliquer un flou
+        Imgproc.GaussianBlur(gray, gray, new Size(5, 5), 0);
+        
+        // Détecter les contours
+        Imgproc.Canny(gray, edges, 50, 150);
+        
+        // Trouver les contours
+        List<MatOfPoint> contours = new ArrayList<>();
+        Mat hierarchy = new Mat();
+        Imgproc.findContours(edges, contours, hierarchy, Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE);
+        
+        // Trouver le contour du document
+        MatOfPoint documentContour = findDocumentContour(contours);
+        
+        if (documentContour != null) {
+            // Appliquer la transformation perspective
+            return perspectiveTransform(image, documentContour);
+        }
+        
+        return image; // Retourner l'original si aucun contour trouvé
+    }
+
+    private static MatOfPoint findLargestContour(List<MatOfPoint> contours) {
+        MatOfPoint largest = null;
+        double maxArea = 0;
+        
+        for (MatOfPoint contour : contours) {
+            double area = Imgproc.contourArea(contour);
+            if (area > maxArea) {
+                maxArea = area;
+                largest = contour;
+            }
+        }
+        
+        return largest;
+    }
+
+    private static MatOfPoint findDocumentContour(List<MatOfPoint> contours) {
+        for (MatOfPoint contour : contours) {
+            MatOfPoint2f approx = new MatOfPoint2f();
+            MatOfPoint2f contour2f = new MatOfPoint2f(contour.toArray());
+            
+            // Approximer le contour
+            double epsilon = 0.02 * Imgproc.arcLength(contour2f, true);
+            Imgproc.approxPolyDP(contour2f, approx, epsilon, true);
+            
+            // Si le contour a 4 points, c'est probablement notre document
+            if (approx.toArray().length == 4) {
+                double area = Imgproc.contourArea(contour);
+                if (area > 10000) { // Aire minimum pour éviter les petits contours
+                    return new MatOfPoint(approx.toArray());
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Mat perspectiveTransform(Mat image, MatOfPoint contour) {
+        Point[] points = contour.toArray();
+        points = orderPoints(points);
+        
+        // Définir les points de destination
+        int width = image.width();
+        int height = image.height();
+        
+        MatOfPoint2f srcPoints = new MatOfPoint2f(points);
+        MatOfPoint2f dstPoints = new MatOfPoint2f(
+            new Point(0, 0),
+            new Point(width, 0),
+            new Point(width, height),
+            new Point(0, height)
+        );
+        
+        // Calculer la matrice de transformation
+        Mat transformMatrix = Imgproc.getPerspectiveTransform(srcPoints, dstPoints);
+        
+        // Appliquer la transformation
+        Mat result = new Mat();
+        Imgproc.warpPerspective(image, result, transformMatrix, new Size(width, height));
+        
+        return result;
+    }
+
+    private static Point[] orderPoints(Point[] pts) {
+        Point[] ordered = new Point[4];
+        double[] sum = new double[4];
+        
+        // Calculer la somme des coordonnées
+        for (int i = 0; i < 4; i++) {
+            sum[i] = pts[i].x + pts[i].y;
+        }
+        
+        // Point en haut à gauche (somme minimale)
+        int minIndex = 0;
+        for (int i = 1; i < 4; i++) {
+            if (sum[i] < sum[minIndex]) {
+                minIndex = i;
+            }
+        }
+        ordered[0] = pts[minIndex];
+        
+        // Point en bas à droite (somme maximale)
+        int maxIndex = 0;
+        for (int i = 1; i < 4; i++) {
+            if (sum[i] > sum[maxIndex]) {
+                maxIndex = i;
+            }
+        }
+        ordered[2] = pts[maxIndex];
+        
+        // Points restants
+        List<Point> remaining = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            if (i != minIndex && i != maxIndex) {
+                remaining.add(pts[i]);
+            }
+        }
+        
+        // Haut à droite (x maximal)
+        if (remaining.get(0).x > remaining.get(1).x) {
+            ordered[1] = remaining.get(0);
+            ordered[3] = remaining.get(1);
+        } else {
+            ordered[1] = remaining.get(1);
+            ordered[3] = remaining.get(0);
+        }
+        
+        return ordered;
+    }
+
+    private static String callOCRService(String imagePath) {
+        try {
+            System.out.println("🔍 Appel du service OCR pour: " + imagePath);
+            // Note: Cette partie nécessitera l'interface OCRService
+            // Pour l'instant, nous retournons un résultat simulé
+            return "Texte extrait de l'image (simulation)";
+        } catch (Exception e) {
+            System.err.println("❌ Erreur appel OCR: " + e.getMessage());
+            return "Erreur OCR: " + e.getMessage();
+        }
+    }
+
+    private static Mat bytesToMat(byte[] bytes, int length) {
+        MatOfByte matOfByte = new MatOfByte();
+        matOfByte.fromArray(Arrays.copyOf(bytes, length));
+        return Imgcodecs.imdecode(matOfByte, Imgcodecs.IMREAD_COLOR);
+    }
+
+    private static byte[] matToBytes(Mat mat) {
+        MatOfByte matOfByte = new MatOfByte();
+        Imgcodecs.imencode(".jpg", mat, matOfByte);
+        return matOfByte.toArray();
+    }
+}
+
+
+
+--------------------------------------------------------------------------------
+📁 Fichier 3/8: backend-java\ocr-service\pom.xml
+--------------------------------------------------------------------------------
+
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.scanner</groupId>
+        <artifactId>backend-java</artifactId>
+        <version>1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>ocr-service</artifactId>
+    <packaging>jar</packaging>
+
+    <properties>
+        <maven.compiler.source>11</maven.compiler.source>
+        <maven.compiler.target>11</maven.compiler.target>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>net.sourceforge.tess4j</groupId>
+            <artifactId>tess4j</artifactId>
+            <version>5.7.0</version>
+        </dependency>
+        <dependency>
+            <groupId>com.google.code.gson</groupId>
+            <artifactId>gson</artifactId>
+            <version>2.8.9</version>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.8.1</version>
+                <configuration>
+                    <source>11</source>
+                    <target>11</target>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>
+
+
+
+--------------------------------------------------------------------------------
+📁 Fichier 4/8: backend-java\ocr-service\src\main\java\com\scanner\ocr\OCRServer.java
+--------------------------------------------------------------------------------
+
+package com.scanner.ocr;
+
+import java.rmi.Naming;
+import java.rmi.registry.LocateRegistry;
+
+/**
+ * Classe principale pour démarrer le serveur RMI du service OCR.
+ * Elle rend l'implémentation du service disponible pour les clients RMI.
+ */
+public class OCRServer {
+
+    private static final int RMI_PORT = 1099;
+    private static final String SERVICE_NAME = "OCRService";
+
+    public static void main(String[] args) {
+        try {
+            System.out.println("🚀 Démarrage du OCR Service...");
+            
+            // Démarrer le registre RMI sur le port spécifié
+            LocateRegistry.createRegistry(RMI_PORT);
+            System.out.println("📡 Registre RMI démarré sur le port " + RMI_PORT);
+
+            // Créer une instance de l'implémentation du service
+            OCRServiceImpl service = new OCRServiceImpl();
+
+            // Lier le service au registre RMI
+            String bindUrl = "//localhost:" + RMI_PORT + "/" + SERVICE_NAME;
+            Naming.rebind(bindUrl, service);
+            
+            System.out.println("✅ " + SERVICE_NAME + " est enregistré et prêt à l'emploi !");
+            System.out.println("🔗 URL du service : " + bindUrl);
+
+            // Garder le serveur en vie indéfiniment
+            System.out.println("⏳ Serveur en attente de connexions...");
+            Thread.sleep(Long.MAX_VALUE);
+
+        } catch (Exception e) {
+            System.err.println("❌ Erreur lors du démarrage du serveur OCR: " + e.getMessage());
+            e.printStackTrace();
+        }
+    }
+}
+
+
+
+--------------------------------------------------------------------------------
+📁 Fichier 5/8: backend-java\ocr-service\src\main\java\com\scanner\ocr\OCRService.java
+--------------------------------------------------------------------------------
+
+package com.scanner.ocr;
+
+import java.rmi.Remote;
+import java.rmi.RemoteException;
+
+/**
+ * Interface RMI pour le service d'Optical Character Recognition (OCR).
+ */
+public interface OCRService extends Remote {
+    /**
+     * Extrait le texte d'une image à partir de son chemin sur le disque.
+     *
+     * @param imagePath Le chemin complet vers le fichier image à traiter.
+     * @return Le texte extrait de l'image.
+     * @throws RemoteException si une erreur de communication RMI survient.
+     */
+    String extractText(String imagePath) throws RemoteException;
+}
+
+
+
+--------------------------------------------------------------------------------
+📁 Fichier 6/8: backend-java\ocr-service\src\main\java\com\scanner\ocr\OCRServiceImpl.java
+--------------------------------------------------------------------------------
+
+package com.scanner.ocr;
+
+import net.sourceforge.tess4j.ITesseract;
+import net.sourceforge.tess4j.Tesseract;
+import net.sourceforge.tess4j.TesseractException;
+
+import java.io.File;
+import java.rmi.RemoteException;
+import java.rmi.server.UnicastRemoteObject;
+
+/**
+ * Implémentation du service de reconnaissance optique de caractères (OCR) utilisant Tesseract.
+ */
+public class OCRServiceImpl extends UnicastRemoteObject implements OCRService {
+
+    private final ITesseract tesseract;
+
+    /**
+     * Constructeur qui initialise l'instance Tesseract.
+     *
+     * @throws RemoteException si une erreur RMI survient lors de l'exportation de l'objet.
+     */
+    public OCRServiceImpl() throws RemoteException {
+        super();
+        this.tesseract = new Tesseract();
+        // Assurez-vous que le dossier 'tessdata' contenant les fichiers de langue (.traineddata)
+        // est présent dans le répertoire d'exécution du service.
+        // Ex: ./tessdata/eng.traineddata
+        tesseract.setDatapath("./tessdata");
+        tesseract.setLanguage("eng"); // Langue anglaise
+        System.out.println("🤖 Tesseract initialisé avec la langue 'eng'.");
+    }
+
+    /**
+     * Extrait le texte d'une image.
+     *
+     * @param imagePath Le chemin vers l'image.
+     * @return Le texte extrait.
+     * @throws RemoteException si une erreur de communication RMI survient.
+     */
+    @Override
+    public String extractText(String imagePath) throws RemoteException {
+        System.out.println("🔍 Début de l'extraction de texte pour : " + imagePath);
+        try {
+            File imageFile = new File(imagePath);
+            if (!imageFile.exists()) {
+                System.err.println("❌ Fichier image non trouvé : " + imagePath);
+                return "Erreur: Fichier image non trouvé.";
+            }
+            String result = tesseract.doOCR(imageFile);
+            System.out.println("✅ Texte extrait avec succès.");
+            // TODO: Appeler le service de traduction via RMI ici si nécessaire.
+            // Ex: String translatedText = callTranslatorService(result, "fr");
+            return result;
+        } catch (TesseractException e) {
+            System.err.println("❌ Erreur lors de l'extraction de texte avec Tesseract: " + e.getMessage());
+            return "Erreur OCR: " + e.getMessage();
+        }
+    }
+}
+
+
+
+--------------------------------------------------------------------------------
+📁 Fichier 7/8: backend-java\pom.xml
+--------------------------------------------------------------------------------
+
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 
+         http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    
+    <groupId>com.scanner</groupId>
+    <artifactId>backend-java</artifactId>
+    <version>1.0-SNAPSHOT</version>
+    <packaging>pom</packaging>
+    
+    <name>Smart Document Scanner Backend</name>
+    
+    <modules>
+        <module>image-processing-service</module>
+        <module>ocr-service</module>
+        <module>translator-service</module>
+        <module>nlp-service</module>
+        <module>storage-service</module>
+        <module>api-gateway</module>
+    </modules>
+    
+    <properties>
+        <maven.compiler.source>17</maven.compiler.source>
+        <maven.compiler.target>17</maven.compiler.target>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <spring-boot.version>3.2.0</spring-boot.version>
+    </properties>
+    
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-dependencies</artifactId>
+                <version>${spring-boot.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            
+            <dependency>
+                <groupId>org.openpnp</groupId>
+                <artifactId>opencv</artifactId>
+                <version>4.8.1-0</version>
+            </dependency>
+            
+            <dependency>
+                <groupId>net.sourceforge.tess4j</groupId>
+                <artifactId>tess4j</artifactId>
+                <version>5.9.0</version>
+            </dependency>
+            
+            <dependency>
+                <groupId>org.postgresql</groupId>
+                <artifactId>postgresql</artifactId>
+                <version>42.7.1</version>
+            </dependency>
+            
+            <dependency>
+                <groupId>com.google.code.gson</groupId>
+                <artifactId>gson</artifactId>
+                <version>2.10.1</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+    
+    <build>
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-compiler-plugin</artifactId>
+                    <version>3.11.0</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.springframework.boot</groupId>
+                    <artifactId>spring-boot-maven-plugin</artifactId>
+                    <version>${spring-boot.version}</version>
+                </plugin>
+            </plugins>
+        </pluginManagement>
+    </build>
+</project>
+
+
+
+--------------------------------------------------------------------------------
+📁 Fichier 8/8: project_structure.txt
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+   FIN DU RAPPORT - 8 fichiers analysés
+================================================================================

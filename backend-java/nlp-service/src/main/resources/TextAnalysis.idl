@@ -1,0 +1,5 @@
+module NLP {
+    interface TextAnalyzer {
+        string analyze(in string text);
+    };
+};

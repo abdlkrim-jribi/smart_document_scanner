@@ -1,0 +1,4 @@
+com\scanner\storage\StorageService.class
+com\scanner\storage\DocumentRecord.class
+com\scanner\storage\StorageServer.class
+com\scanner\storage\StorageServiceImpl.class

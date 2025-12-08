@@ -1,0 +1,3 @@
+com\scanner\gateway\config\CorsConfig.class
+com\scanner\gateway\controller\DocumentController.class
+com\scanner\gateway\GatewayApplication.class
